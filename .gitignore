@@ -1,0 +1,25 @@
+# Editor temp files
+*.tmp
+*.tmp.*
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.egg-info/
+
+# Airflow
+logs/
+plugins/
+
+# Data (generated at runtime)
+data/raw/*.csv
+data/processed/*.csv
+data/processed/*/
+
+# Docker
+postgres_data/
+
+# OS
+.DS_Store
+Thumbs.db

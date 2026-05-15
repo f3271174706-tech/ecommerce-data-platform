@@ -1,0 +1,91 @@
+# ============================================================
+# Ecommerce Data Platform - Docker Compose 配置
+# 启动命令: docker compose up -d
+# ============================================================
+
+x-airflow-common: &airflow-common
+  image: apache/airflow:2.8.0
+  environment:
+    # --- Airflow 核心配置 ---
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
+    # --- 数据库连接（指向 PostgreSQL 容器） ---
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://airflow:airflow@postgres:5432/airflow
+    # --- 项目自定义变量 ---
+    PG_HOST: postgres
+    PG_PORT: "5432"
+    PG_USER: airflow
+    PG_PASSWORD: airflow
+    PG_DATABASE: ecommerce
+  volumes:
+    - ./dags:/opt/airflow/dags
+    - ./scripts:/opt/airflow/scripts
+    - ./sql:/opt/airflow/sql
+    - ./data:/opt/airflow/data
+  depends_on:
+    postgres:
+      condition: service_healthy
+
+services:
+  # ---------- PostgreSQL ----------
+  postgres:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: airflow
+      POSTGRES_PASSWORD: airflow
+      POSTGRES_DB: airflow
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      # 启动时执行建库建表脚本（只挂载 init 脚本，避免 create_tables.sql 被重复执行）
+      - ./sql/00-init-ecommerce.sh:/docker-entrypoint-initdb.d/00-init-ecommerce.sh
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U airflow"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # ---------- Airflow 初始化（运行 db migrate + 创建管理员用户） ----------
+  airflow-init:
+    <<: *airflow-common
+    entrypoint: /bin/bash
+    command:
+      - -c
+      - |
+        airflow db migrate
+        airflow users create \
+          --username admin \
+          --password admin \
+          --firstname Admin \
+          --lastname User \
+          --role Admin \
+          --email admin@example.com || true
+    restart: "no"
+
+  # ---------- Airflow Webserver ----------
+  airflow-webserver:
+    <<: *airflow-common
+    command: webserver
+    ports:
+      - "8080:8080"
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8080/health || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+
+  # ---------- Airflow Scheduler ----------
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+volumes:
+  postgres_data:
